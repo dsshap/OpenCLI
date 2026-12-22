@@ -1,0 +1,18 @@
+[
+  {
+    "uuid": "bbbbbbbb-0000-4000-8000-000000000001",
+    "name": "Personal",
+    "created_at": "2024-01-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "capabilities": ["chat"],
+    "membership_role": "owner"
+  },
+  {
+    "uuid": "bbbbbbbb-0000-4000-8000-000000000002",
+    "name": "Team Workspace",
+    "created_at": "2024-06-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "capabilities": ["chat"],
+    "membership_role": "member"
+  }
+]

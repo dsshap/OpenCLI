@@ -1,0 +1,123 @@
+{
+  "_meta": {
+    "description": "Synthetic transport and error response scenarios. Bodies are placeholders, not captured provider responses.",
+    "schema": "Each scenario is either { status: number, contentType: string, headers: object, body | bodyText | bodyFile: exactly one } or { transportError: string } with no status/contentType.",
+    "header_case": "All fixture header names are lowercase; consumers must look up header names case-insensitively.",
+    "challenge_detection": "Trim leading whitespace/BOM with JS trimStart() from the raw body or the page.fetchJson response preview, then match /^<(?:!doctype|html|head|body|title)(?:[\\s>/]|$)/i case-insensitively, regardless of content type.",
+    "body_preview": "LoginWallError.bodyPreview is the first 100 chars of the trimStart()-ed raw response body (same as src/utils.ts parseJsonOrThrowLoginWall / BROWSER_JSON_SNIFF_FN), separate from page.fetchJson's 300-char whitespace-collapsed Response preview hint."
+  },
+  "unauthorized-401": {
+    "status": 401,
+    "contentType": "application/json",
+    "headers": {},
+    "body": {
+      "error": {
+        "type": "authentication_error",
+        "message": "Synthetic unauthorized response"
+      }
+    }
+  },
+  "forbidden-403": {
+    "status": 403,
+    "contentType": "application/json",
+    "headers": {},
+    "body": {
+      "error": {
+        "type": "permission_error",
+        "message": "Synthetic forbidden response"
+      }
+    }
+  },
+  "challenge-403-html": {
+    "status": 403,
+    "contentType": "text/html",
+    "headers": {},
+    "bodyFile": "challenge-page.html"
+  },
+  "challenge-200-html": {
+    "status": 200,
+    "contentType": "text/html",
+    "headers": {},
+    "bodyFile": "challenge-page.html"
+  },
+  "challenge-200-html-json-content-type": {
+    "status": 200,
+    "contentType": "application/json",
+    "headers": {},
+    "bodyFile": "challenge-page.html"
+  },
+  "challenge-403-html-json-content-type": {
+    "status": 403,
+    "contentType": "application/json",
+    "headers": {},
+    "bodyFile": "challenge-page.html"
+  },
+  "challenge-200-html-lowercase": {
+    "status": 200,
+    "contentType": "text/html",
+    "headers": {},
+    "bodyFile": "challenge-page-lowercase.html"
+  },
+  "challenge-200-html-bom": {
+    "status": 200,
+    "contentType": "text/html",
+    "headers": {},
+    "bodyFile": "challenge-page-bom.html"
+  },
+  "not-found-404": {
+    "status": 404,
+    "contentType": "application/json",
+    "headers": {},
+    "body": {
+      "error": {
+        "type": "not_found_error",
+        "message": "Synthetic not found response"
+      }
+    }
+  },
+  "rate-limit-429": {
+    "status": 429,
+    "contentType": "application/json",
+    "headers": {
+      "retry-after": "30"
+    },
+    "body": {
+      "error": {
+        "type": "rate_limit_error",
+        "message": "Synthetic rate limit response"
+      }
+    }
+  },
+  "server-error-500": {
+    "status": 500,
+    "contentType": "application/json",
+    "headers": {},
+    "body": {
+      "error": {
+        "type": "api_error",
+        "message": "Synthetic server error response"
+      }
+    }
+  },
+  "malformed-json-200": {
+    "status": 200,
+    "contentType": "application/json",
+    "headers": {},
+    "bodyText": "{\"chat_messages\": ["
+  },
+  "empty-body-200": {
+    "status": 200,
+    "contentType": "application/json",
+    "headers": {},
+    "bodyText": ""
+  },
+  "unexpected-shape-200": {
+    "status": 200,
+    "contentType": "application/json",
+    "headers": {},
+    "bodyText": "{\"detail\":\"not a conversation list\"}"
+  },
+  "transport-network-error": {
+    "transportError": "net::ERR_CONNECTION_RESET"
+  }
+}

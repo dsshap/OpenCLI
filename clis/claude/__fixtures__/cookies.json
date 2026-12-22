@@ -1,0 +1,10 @@
+[
+  {
+    "name": "lastActiveOrg",
+    "value": "bbbbbbbb-0000-4000-8000-000000000002",
+    "domain": ".claude.ai",
+    "path": "/",
+    "secure": true,
+    "httpOnly": false
+  }
+]

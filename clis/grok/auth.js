@@ -15,15 +15,30 @@ const GROK_SESSION_COOKIE_HINTS = [
   'x-userid',
 ];
 
+const GROK_ORIGIN = 'https://grok.com';
+const GROK_URL = 'https://grok.com/';
+
+async function isOnGrokOrigin(page) {
+  try {
+    return await page.evaluate('location.origin') === GROK_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
 async function hasGrokSessionCookie(page) {
   const cookies = await page.getCookies({ url: 'https://grok.com' });
   const names = new Set(cookies.filter(c => c.value).map(c => c.name));
   return GROK_SESSION_COOKIE_HINTS.some(name => names.has(name));
 }
 
-async function verifyGrokIdentity(page) {
-  await page.goto('https://grok.com/');
-  await page.wait(2);
+export async function verifyGrokIdentity(page) {
+  // Fast path: an already-open https://grok.com tab answers the same-origin
+  // /api/auth/session probe without reloading/waiting on every check.
+  if (!await isOnGrokOrigin(page)) {
+    await page.goto(GROK_URL);
+    await page.wait(2);
+  }
   const result = await page.evaluate(`(async () => {
     try {
       const res = await fetch('/api/auth/session', { credentials: 'include', headers: { 'Accept': 'application/json' } });
@@ -65,8 +80,9 @@ registerSiteAuthCommands({
   columns: ['user_id', 'name'],
   quickCheck: hasGrokSessionCookie,
   verify: verifyGrokIdentity,
-  // Polling runs while the user is on the sign-in page; verify navigates to
-  // grok.com, so only call it once a session cookie hint has appeared.
+  // Polling runs while the user is on the sign-in page; verify probes the
+  // current grok.com tab (or navigates if off-origin), so only call it once a
+  // session cookie hint has appeared.
   poll: async (page) => {
     if (!await hasGrokSessionCookie(page)) {
       throw new AuthRequiredError('grok.com', 'Waiting for Grok session cookie');

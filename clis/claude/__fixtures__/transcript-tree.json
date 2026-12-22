@@ -1,0 +1,163 @@
+{
+  "uuid": "c0000000-0000-4000-8000-000000000002",
+  "name": "Synthetic project conversation",
+  "created_at": "2025-01-04T09:00:00Z",
+  "updated_at": "2025-01-05T12:00:00Z",
+  "model": "claude-sonnet-4-5",
+  "project_uuid": "d1000000-0000-4000-8000-000000000001",
+  "starred": true,
+  "temporary": false,
+  "current_leaf_message_uuid": "e0000000-0000-4000-8000-000000000007",
+  "platform_metadata": {
+    "source": "synthetic"
+  },
+  "chat_messages": [
+    {
+      "uuid": "e0000000-0000-4000-8000-000000000001",
+      "parent_message_uuid": "00000000-0000-4000-8000-000000000000",
+      "content": [
+        {
+          "type": "text",
+          "text": "Synthetic user prompt with an attachment."
+        }
+      ],
+      "text": "Synthetic user prompt with an attachment.",
+      "sender": "human",
+      "index": 0,
+      "created_at": "2025-01-05T11:50:00Z",
+      "updated_at": "2025-01-05T11:50:00Z",
+      "attachments": [
+        {
+          "file_uuid": "f0000000-0000-4000-8000-000000000001",
+          "file_name": "synthetic-notes.txt",
+          "file_size": 42,
+          "file_type": "text/plain"
+        }
+      ],
+      "files": [
+        {
+          "file_uuid": "f0000000-0000-4000-8000-000000000001",
+          "file_name": "synthetic-notes.txt"
+        }
+      ],
+      "x_client_version": "synthetic-1.0"
+    },
+    {
+      "uuid": "e0000000-0000-4000-8000-000000000002",
+      "parent_message_uuid": "e0000000-0000-4000-8000-000000000001",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "Synthetic reasoning step.",
+          "signature": "synthetic-signature-0001"
+        },
+        {
+          "type": "text",
+          "text": "Synthetic assistant response with a tool call."
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_synthetic_0001",
+          "name": "web_search",
+          "input": {
+            "query": "synthetic"
+          }
+        }
+      ],
+      "text": "Synthetic assistant response with a tool call.",
+      "sender": "assistant",
+      "index": 1,
+      "created_at": "2025-01-05T11:51:00Z",
+      "updated_at": "2025-01-05T11:51:00Z"
+    },
+    {
+      "uuid": "e0000000-0000-4000-8000-000000000003",
+      "parent_message_uuid": "e0000000-0000-4000-8000-000000000002",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_synthetic_0001",
+          "content": [
+            {
+              "type": "text",
+              "text": "synthetic result"
+            }
+          ],
+          "is_error": false
+        }
+      ],
+      "text": "",
+      "sender": "human",
+      "index": 2,
+      "created_at": "2025-01-05T11:52:00Z",
+      "updated_at": "2025-01-05T11:52:00Z"
+    },
+    {
+      "uuid": "e0000000-0000-4000-8000-000000000004",
+      "parent_message_uuid": "e0000000-0000-4000-8000-000000000003",
+      "content": [
+        {
+          "type": "text",
+          "text": "Synthetic abandoned branch response."
+        }
+      ],
+      "text": "Synthetic abandoned branch response.",
+      "sender": "assistant",
+      "index": 3,
+      "created_at": "2025-01-05T11:53:00Z",
+      "updated_at": "2025-01-05T11:53:00Z"
+    },
+    {
+      "uuid": "e0000000-0000-4000-8000-000000000005",
+      "parent_message_uuid": "e0000000-0000-4000-8000-000000000003",
+      "content": [
+        {
+          "type": "text",
+          "text": "Synthetic edited alternative response."
+        }
+      ],
+      "text": "Synthetic edited alternative response.",
+      "sender": "assistant",
+      "index": 4,
+      "created_at": "2025-01-05T11:54:00Z",
+      "updated_at": "2025-01-05T11:54:00Z"
+    },
+    {
+      "uuid": "e0000000-0000-4000-8000-000000000006",
+      "parent_message_uuid": "e0000000-0000-4000-8000-000000000005",
+      "content": [
+        {
+          "type": "text",
+          "text": "Synthetic follow-up prompt."
+        }
+      ],
+      "text": "Synthetic follow-up prompt.",
+      "sender": "human",
+      "index": 5,
+      "created_at": "2025-01-05T11:55:00Z",
+      "updated_at": "2025-01-05T11:55:00Z"
+    },
+    {
+      "uuid": "e0000000-0000-4000-8000-000000000007",
+      "parent_message_uuid": "e0000000-0000-4000-8000-000000000006",
+      "content": [
+        {
+          "type": "text",
+          "text": "Synthetic final active-leaf response."
+        },
+        {
+          "type": "synthetic_extension",
+          "payload": {
+            "note": "unknown content block type"
+          }
+        }
+      ],
+      "text": "Synthetic final active-leaf response.",
+      "sender": "assistant",
+      "index": 6,
+      "created_at": "2025-01-05T11:56:00Z",
+      "updated_at": "2025-01-05T12:00:00Z",
+      "x_provider_flag": true
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+[
+  {
+    "uuid": "c0000000-0000-4000-8000-000000000002",
+    "name": "Synthetic project conversation",
+    "created_at": "2025-01-04T09:00:00Z",
+    "updated_at": "2025-01-05T12:00:00Z",
+    "project_uuid": "d1000000-0000-4000-8000-000000000001",
+    "starred": true,
+    "temporary": false,
+    "platform": "web"
+  },
+  {
+    "uuid": "c0000000-0000-4000-8000-000000000001",
+    "name": "Synthetic conversation one",
+    "created_at": "2025-01-02T08:00:00Z",
+    "updated_at": "2025-01-03T10:00:00Z",
+    "project_uuid": null,
+    "starred": false,
+    "temporary": false,
+    "is_archived": false
+  },
+  {
+    "uuid": "c0000000-0000-4000-8000-000000000003",
+    "name": "",
+    "created_at": "2025-01-01T07:00:00Z",
+    "updated_at": "2025-01-02T06:00:00Z",
+    "project_uuid": null,
+    "starred": false,
+    "temporary": true
+  }
+]

@@ -6708,6 +6708,42 @@
   },
   {
     "site": "claude",
+    "name": "conversations",
+    "description": "List every Claude conversation in the account through claude.ai's own API",
+    "access": "read",
+    "example": "opencli claude conversations --limit 0 -f json",
+    "domain": "claude.ai",
+    "strategy": "cookie",
+    "browser": true,
+    "args": [
+      {
+        "name": "limit",
+        "type": "int",
+        "default": 0,
+        "required": false,
+        "help": "Max conversations, in claude.ai list order; 0 lists all"
+      }
+    ],
+    "columns": [
+      "index",
+      "id",
+      "title",
+      "created_at",
+      "updated_at",
+      "project_uuid",
+      "starred",
+      "temporary",
+      "url",
+      "extras"
+    ],
+    "type": "js",
+    "modulePath": "claude/conversations.js",
+    "sourceFile": "claude/conversations.js",
+    "navigateBefore": false,
+    "siteSession": "persistent"
+  },
+  {
+    "site": "claude",
     "name": "detail",
     "description": "Open a Claude conversation by ID and read its messages",
     "access": "read",
@@ -6885,6 +6921,56 @@
     "type": "js",
     "modulePath": "claude/status.js",
     "sourceFile": "claude/status.js",
+    "navigateBefore": false,
+    "siteSession": "persistent"
+  },
+  {
+    "site": "claude",
+    "name": "transcript",
+    "description": "Read a full Claude conversation through claude.ai's own API, including branches, active leaf, content blocks and attachments",
+    "access": "read",
+    "example": "opencli claude transcript 123e4567-e89b-12d3-a456-426614174000 -f json",
+    "domain": "claude.ai",
+    "strategy": "cookie",
+    "browser": true,
+    "args": [
+      {
+        "name": "id",
+        "type": "str",
+        "required": true,
+        "positional": true,
+        "help": "Conversation ID (UUID) or https://claude.ai/chat/<uuid> URL"
+      },
+      {
+        "name": "raw",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "help": "Return the untouched provider transcript JSON in data (exact provider payload, including empty conversations; -f json/jsonl preserve raw, -f plain/yaml print all keys, -f table/md/csv project normalized columns)"
+      }
+    ],
+    "columns": [
+      "conversation_id",
+      "index",
+      "id",
+      "parent_id",
+      "role",
+      "sender",
+      "text",
+      "blocks",
+      "attachments",
+      "files",
+      "model",
+      "created_at",
+      "updated_at",
+      "on_active_path",
+      "is_current_leaf",
+      "current_leaf_message_uuid",
+      "extras"
+    ],
+    "type": "js",
+    "modulePath": "claude/transcript.js",
+    "sourceFile": "claude/transcript.js",
     "navigateBefore": false,
     "siteSession": "persistent"
   },
@@ -15137,6 +15223,13 @@
         "default": 300,
         "required": false,
         "help": "Max seconds for the whole read"
+      },
+      {
+        "name": "raw",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "help": "Return untouched relay payload in data ({agentId, tail, archivePages, archiveWirePages}; -f json/jsonl exact; -f plain/yaml print all keys; -f table/md/csv not intended for raw)"
       }
     ],
     "columns": [
@@ -15167,7 +15260,15 @@
     "domain": "grok.com",
     "strategy": "cookie",
     "browser": true,
-    "args": [],
+    "args": [
+      {
+        "name": "raw",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "help": "Return untouched provider agent list in data ({agents} = raw listAgents array, item validation skipped; -f json/jsonl exact; -f plain/yaml print all keys; -f table/md/csv not intended for raw)"
+      }
+    ],
     "columns": [
       "index",
       "id",
@@ -15201,6 +15302,13 @@
         "default": 0,
         "required": false,
         "help": "Max conversations, in the order grok.com lists them; 0 lists all"
+      },
+      {
+        "name": "raw",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "help": "Return untouched provider list pages in data ({pages}; -f json/jsonl exact; -f plain/yaml print all keys; -f table/md/csv not intended for raw; --limit bounds fetching but never slices raw pages)"
       }
     ],
     "columns": [
@@ -15676,6 +15784,13 @@
         "default": 120,
         "required": false,
         "help": "Max seconds for the whole read"
+      },
+      {
+        "name": "raw",
+        "type": "bool",
+        "default": false,
+        "required": false,
+        "help": "Return untouched endpoint payloads in data ({conversationId, responseTree, responseBatches}; -f json/jsonl exact; -f plain/yaml print all keys; -f table/md/csv not intended for raw)"
       }
     ],
     "columns": [

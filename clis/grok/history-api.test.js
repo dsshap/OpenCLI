@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getRegistry } from '@jackwener/opencli/registry';
 import { ArgumentError, AuthRequiredError, CliError, CommandExecutionError, EmptyResultError, LoginWallError, TimeoutError } from '@jackwener/opencli/errors';
@@ -5,7 +6,9 @@ import {
     BOT_ARCHIVE_TOP_CURSOR,
     grokFetchJson,
     listConversations,
+    listConversationsRaw,
     loadConversation,
+    loadConversationRaw,
     mergeBotEntries,
     normalizeBotEntryRow,
     normalizeBotRow,
@@ -196,6 +199,93 @@ describe('grok chat history', () => {
     });
 });
 
+describe('grok raw history helpers', () => {
+    it('collects untouched conversation pages without slicing at limit', async () => {
+        const rawA = { conversationId: CONV, title: 'A', custom: { keep: true } };
+        const rawB = { conversationId: CONV.replace('7c', '8c'), title: 'B' };
+        const rawC = { conversationId: CONV.replace('7c', '9c'), title: 'C' };
+        const page1 = { conversations: [rawA, rawB], nextPageToken: 't1', extraPageField: { keep: true } };
+        const page2 = { conversations: [rawC], custom: 1 };
+        const page = { fetchJson: vi.fn().mockResolvedValueOnce(page1).mockResolvedValueOnce(page2) };
+        const result = await listConversationsRaw(page);
+        expect(result).toEqual({ pages: [page1, page2] });
+        expect(result).not.toHaveProperty('conversations');
+        expect(result.pages[0]).toBe(page1);
+        expect(result.pages[0].conversations[0]).toBe(rawA);
+        expect(page.fetchJson).toHaveBeenCalledTimes(2);
+        expect(page.fetchJson.mock.calls[1][0]).toContain('pageToken=t1');
+
+        const limitedItems = [
+            { conversationId: CONV },
+            { conversationId: CONV.replace('7c', '8c') },
+            { conversationId: CONV.replace('7c', '9c') },
+        ];
+        const limitedPageBody = { conversations: limitedItems, nextPageToken: 't1' };
+        const limitedPage = { fetchJson: vi.fn().mockResolvedValue(limitedPageBody) };
+        const limitedRaw = await listConversationsRaw(limitedPage, { limit: 2 });
+        expect(limitedPage.fetchJson).toHaveBeenCalledTimes(1);
+        expect(limitedRaw).toEqual({ pages: [limitedPageBody] });
+        expect(limitedRaw.pages[0]).toBe(limitedPageBody);
+        expect(limitedRaw.pages[0].conversations).toHaveLength(3);
+
+        const normalizedPage = { fetchJson: vi.fn().mockResolvedValue(limitedPageBody) };
+        const normalized = await listConversations(normalizedPage, { limit: 2 });
+        expect(normalized).toHaveLength(2);
+        expect(normalized.map((item) => item.conversationId)).toEqual([CONV, CONV.replace('7c', '8c')]);
+    });
+
+    it('preserves raw conversation list errors', async () => {
+        const repeated = { fetchJson: vi.fn().mockResolvedValue({ conversations: [], nextPageToken: 'same' }) };
+        await expect(listConversationsRaw(repeated)).rejects.toBeInstanceOf(CommandExecutionError);
+        const malformedPage = { fetchJson: vi.fn().mockResolvedValue({ conversations: {} }) };
+        await expect(listConversationsRaw(malformedPage)).rejects.toBeInstanceOf(CommandExecutionError);
+    });
+
+    it('loadConversationRaw preserves raw tree and batch bodies while normalized output stays node-ordered', async () => {
+        const rawNodes = Array.from({ length: 12 }, (_, i) => ({
+            responseId: `r${i}`,
+            sender: i % 2 ? 'assistant' : 'human',
+            nodeExtra: { i },
+        }));
+        const responsesById = new Map(rawNodes.map((node, i) => [node.responseId, {
+            responseId: node.responseId,
+            message: `raw ${i}`,
+            sender: i % 2 ? 'assistant' : 'human',
+            customField: { i },
+        }]));
+        const treeBody = { responseNodes: rawNodes, extraTreeField: { keep: true } };
+        const batchBodies = [];
+        const createPage = () => ({
+            fetchJson: vi.fn(async (url, opts) => {
+                if (url.endsWith('/response-node')) return treeBody;
+                const body = {
+                    responses: opts.body.responseIds.map((id) => responsesById.get(id)).reverse(),
+                    batchExtra: { ids: opts.body.responseIds },
+                };
+                batchBodies.push(body);
+                return body;
+            }),
+        });
+        const raw = await loadConversationRaw(createPage(), CONV);
+        expect(raw.responseTree).toBe(treeBody);
+        expect(raw.responseTree.responseNodes).toEqual(rawNodes);
+        expect(raw.responseTree.extraTreeField).toEqual({ keep: true });
+        expect(raw.responseBatches).toHaveLength(2);
+        expect(raw.responseBatches[0]).toBe(batchBodies[0]);
+        expect(raw.responseBatches[1]).toBe(batchBodies[1]);
+        expect(raw.responseBatches[0].responses.map((r) => r.responseId))
+            .toEqual(rawNodes.slice(0, 10).map((n) => n.responseId).reverse());
+        expect(raw.responseBatches[1].responses.map((r) => r.responseId))
+            .toEqual(rawNodes.slice(10).map((n) => n.responseId).reverse());
+        expect(raw.responseBatches[0].responses[0]).toBe(responsesById.get(rawNodes[9].responseId));
+
+        const normalized = await loadConversation(createPage(), CONV);
+        expect(normalized.nodes).toBe(treeBody.responseNodes);
+        expect(normalized.responses.map((r) => r.responseId)).toEqual(rawNodes.map((n) => n.responseId));
+        expect(normalized.responses[0]).toBe(responsesById.get('r0'));
+    });
+});
+
 describe('grok bot rows', () => {
     it('normalizes a bot', () => {
         expect(normalizeBotRow({ id: BOT, name: 'Trip Planner', createdAt: 0, updatedAt: 1000, lastActivityAt: 2000, isGroup: false }, 0)).toMatchObject({
@@ -349,18 +439,41 @@ describe('runBotRelayInPage', () => {
 
     it('reads the tail and pages the archive from the top until an empty page', async () => {
         const cursors = [];
+        const firstPageResult = {
+            entries: [{
+                seq: '2',
+                updatedSeq: '3',
+                entryId: 'wire-b',
+                body: encode({ id: 'b', kind: 'message', content: 'decoded', extra: {} }),
+                wireEntryExtra: true,
+            }],
+            nextCursor: '0:1',
+            pageExtra: { x: 1 },
+        };
+        const terminalPageResult = { entries: [], terminalExtra: true };
         serve((frame) => {
             if (frame.method === 'bot.command') return { result: { entries: [{ id: 'b' }] } };
             cursors.push(frame.params.cursor);
             if (frame.params.cursor === BOT_ARCHIVE_TOP_CURSOR) {
-                return { result: { entries: [{ seq: '2', updatedSeq: '2', entryId: 'b', body: encode({ id: 'b' }) }], nextCursor: '0:1' } };
+                return { result: firstPageResult };
             }
-            return { result: { entries: [] } };
+            return { result: terminalPageResult };
         });
         const result = await runBotRelayInPage('u', task({ type: 'transcript', agentId: BOT }));
         expect(result.ok).toBe(true);
         expect(result.tail).toEqual([{ id: 'b' }]);
-        expect(result.archivePages).toEqual([[{ seq: '2', updatedSeq: '2', entry: { id: 'b' } }]]);
+        expect(result.archivePages).toEqual([[
+            { seq: '2', updatedSeq: '3', entry: { id: 'b', kind: 'message', content: 'decoded', extra: {} } },
+        ]]);
+        expect(result.archiveWirePages).toEqual([firstPageResult, terminalPageResult]);
+        expect(result.archiveWirePages[0]).toMatchObject({
+            nextCursor: '0:1',
+            pageExtra: { x: 1 },
+        });
+        expect(result.archiveWirePages[0].entries[0]).toMatchObject({
+            seq: '2', updatedSeq: '3', entryId: 'wire-b', wireEntryExtra: true,
+        });
+        expect(result.archiveWirePages[1]).toEqual(terminalPageResult);
         expect(cursors).toEqual([BOT_ARCHIVE_TOP_CURSOR, '0:1']);
     });
 
@@ -410,6 +523,13 @@ describe('grok history CLI commands', () => {
             for (const col of cmd.columns) {
                 expect(col).toMatch(/^[a-z][a-z0-9_]*$/);
             }
+            const rawArg = cmd.args.find((arg) => arg.name === 'raw');
+            expect(rawArg).toMatchObject({ type: 'bool', default: false });
+            expect(rawArg.help).toContain('-f json');
+            expect(rawArg.help).toContain('jsonl');
+            expect(rawArg.help).toContain('plain');
+            expect(rawArg.help).toContain('yaml');
+            expect(rawArg.help).toContain('table/md/csv');
         }
     });
 
@@ -495,6 +615,294 @@ describe('grok history CLI commands', () => {
             evaluate: vi.fn().mockResolvedValueOnce({ ok: true, agents: { not: 'an-array' } }),
         });
         await expect(cmd.func(badShapePage, {})).rejects.toBeInstanceOf(CommandExecutionError);
+    });
+
+    it('conversations raw returns untouched page bodies and preserves fetched pages at limit', async () => {
+        const cmd = getCommand('conversations');
+        const rawA = { conversationId: CONV, title: 'Raw A', unknown: { keep: true } };
+        const rawB = { conversationId: CONV.replace('7c', '8c'), title: 'Raw B' };
+        const rawC = { conversationId: CONV.replace('7c', '9c'), title: 'Raw C' };
+        const page1 = { conversations: [rawA, rawB], nextPageToken: 't1', extraPageField: { keep: true } };
+        const page2 = { conversations: [rawC], custom: 1 };
+        const page = createGrokPage({ fetchJson: vi.fn().mockResolvedValueOnce(page1).mockResolvedValueOnce(page2) });
+        const result = await cmd.func(page, { limit: 0, raw: true });
+        expect(result).toEqual({ pages: [page1, page2] });
+        expect(result).not.toHaveProperty('conversations');
+        expect(result.pages[0]).toBe(page1);
+        expect(result.pages[0].conversations[0]).toBe(rawA);
+        expect(result.pages[0].nextPageToken).toBe('t1');
+        expect(result.pages[0].extraPageField).toEqual({ keep: true });
+        expect(page.fetchJson).toHaveBeenCalledTimes(2);
+        for (const key of ['index', 'id', 'created_at', 'url']) {
+            expect(result.pages[0].conversations[0]).not.toHaveProperty(key);
+        }
+
+        const limitedItems = [
+            { conversationId: CONV },
+            { conversationId: CONV.replace('7c', '8c') },
+            { conversationId: CONV.replace('7c', '9c') },
+        ];
+        const limitedPageBody = { conversations: limitedItems, nextPageToken: 't1' };
+        const limitedPage = createGrokPage({ fetchJson: vi.fn().mockResolvedValue(limitedPageBody) });
+        const limited = await cmd.func(limitedPage, { limit: 2, raw: true });
+        expect(limitedPage.fetchJson).toHaveBeenCalledTimes(1);
+        expect(limited).toEqual({ pages: [limitedPageBody] });
+        expect(limited.pages[0]).toBe(limitedPageBody);
+        expect(limited.pages[0].conversations).toHaveLength(3);
+
+        const emptyPage = createGrokPage({ fetchJson: vi.fn().mockResolvedValueOnce({ conversations: [] }) });
+        await expect(cmd.func(emptyPage, { limit: 0, raw: true })).rejects.toBeInstanceOf(EmptyResultError);
+        const repeatedPage = createGrokPage({ fetchJson: vi.fn().mockResolvedValue({ conversations: [], nextPageToken: 'same' }) });
+        await expect(cmd.func(repeatedPage, { limit: 0, raw: true })).rejects.toBeInstanceOf(CommandExecutionError);
+        const malformedPage = createGrokPage({ fetchJson: vi.fn().mockResolvedValue({ conversations: {} }) });
+        await expect(cmd.func(malformedPage, { limit: 0, raw: true })).rejects.toBeInstanceOf(CommandExecutionError);
+    });
+
+    it('transcript raw returns untouched endpoint payloads without reordering responses', async () => {
+        const cmd = getCommand('transcript');
+        const rawNodes = Array.from({ length: 12 }, (_, i) => ({
+            responseId: `r${i}`,
+            sender: i % 2 ? 'assistant' : 'human',
+            nodeExtra: { i },
+        }));
+        const responsesById = new Map(rawNodes.map((node, i) => [node.responseId, {
+            responseId: node.responseId,
+            message: `raw ${i}`,
+            sender: i % 2 ? 'assistant' : 'human',
+            customField: { i },
+        }]));
+        const treeBody = { responseNodes: rawNodes, extraTreeField: { keep: true } };
+        const batchBodies = [];
+        const page = createGrokPage({
+            fetchJson: vi.fn(async (url, opts) => {
+                if (url.endsWith('/response-node')) return treeBody;
+                const batchBody = {
+                    responses: opts.body.responseIds.map((id) => responsesById.get(id)).reverse(),
+                    batchExtra: { ids: opts.body.responseIds },
+                };
+                batchBodies.push(batchBody);
+                return batchBody;
+            }),
+        });
+        const result = await cmd.func(page, { id: CONV, raw: true });
+        expect(result).toEqual({
+            conversationId: CONV,
+            responseTree: treeBody,
+            responseBatches: batchBodies,
+        });
+        expect(result.responseTree).toBe(treeBody);
+        expect(result.responseTree.extraTreeField).toEqual({ keep: true });
+        expect(result.responseBatches[0]).toBe(batchBodies[0]);
+        expect(result.responseBatches[1]).toBe(batchBodies[1]);
+        expect(result.responseBatches[0].responses.map((r) => r.responseId))
+            .toEqual(rawNodes.slice(0, 10).map((n) => n.responseId).reverse());
+        expect(result.responseBatches[1].responses.map((r) => r.responseId))
+            .toEqual(rawNodes.slice(10).map((n) => n.responseId).reverse());
+        expect(result.responseBatches[0].batchExtra).toEqual({
+            ids: rawNodes.slice(0, 10).map((n) => n.responseId),
+        });
+        for (const key of ['steps', 'role', 'effort']) {
+            expect(result.responseBatches[0].responses[0]).not.toHaveProperty(key);
+        }
+        expect(page.fetchJson).toHaveBeenCalledTimes(3);
+        expect(page.fetchJson.mock.calls[1][1].body.responseIds)
+            .toEqual(rawNodes.slice(0, 10).map((n) => n.responseId));
+        expect(page.fetchJson.mock.calls[2][1].body.responseIds)
+            .toEqual(rawNodes.slice(10).map((n) => n.responseId));
+
+        const emptyPage = createGrokPage({ fetchJson: vi.fn(async () => ({ responseNodes: [] })) });
+        await expect(cmd.func(emptyPage, { id: CONV, raw: true })).rejects.toBeInstanceOf(EmptyResultError);
+
+        const missingPage = createGrokPage({
+            fetchJson: vi.fn(async (url) => {
+                if (url.endsWith('/response-node')) return { responseNodes: [{ responseId: 'r1' }, { responseId: 'r2' }] };
+                return { responses: [{ responseId: 'r1' }] };
+            }),
+        });
+        await expect(cmd.func(missingPage, { id: CONV, raw: true })).rejects.toBeInstanceOf(CommandExecutionError);
+
+        const badNodePage = createGrokPage({ fetchJson: vi.fn(async () => ({ responseNodes: [{ sender: 'human' }] })) });
+        await expect(cmd.func(badNodePage, { id: CONV, raw: true })).rejects.toBeInstanceOf(CommandExecutionError);
+
+        const badBatchPage = createGrokPage({
+            fetchJson: vi.fn(async (url) => {
+                if (url.endsWith('/response-node')) return { responseNodes: [{ responseId: 'r1' }] };
+                return { responses: {} };
+            }),
+        });
+        await expect(cmd.func(badBatchPage, { id: CONV, raw: true })).rejects.toBeInstanceOf(CommandExecutionError);
+    });
+
+    it('bots raw returns untouched agent list without item-level validation', async () => {
+        const cmd = getCommand('bots');
+        const rawAgent = {
+            id: BOT,
+            name: 'Helper',
+            description: 'Desc',
+            isGroup: true,
+            createdAt: 0,
+            updatedAt: 1000,
+            lastActivityAt: 2000,
+            unknownField: { keep: true },
+        };
+        const page = createGrokPage({
+            fetchJson: vi.fn().mockResolvedValueOnce({ session: { userId: 'u-1' } }),
+            evaluate: vi.fn().mockResolvedValueOnce({ ok: true, agents: [rawAgent] }),
+        });
+        const result = await cmd.func(page, { raw: true });
+        expect(result).toEqual({ agents: [rawAgent] });
+        expect(result.agents[0]).toBe(rawAgent);
+        expect(result.agents[0].createdAt).toBe(0);
+        expect(result.agents[0].updatedAt).toBe(1000);
+        for (const key of ['index', 'is_group', 'url']) {
+            expect(result.agents[0]).not.toHaveProperty(key);
+        }
+
+        const oddAgent = { id: 'not-a-uuid', name: 'Raw only', createdAt: 0 };
+        const oddPage = createGrokPage({
+            fetchJson: vi.fn().mockResolvedValueOnce({ session: { userId: 'u-1' } }),
+            evaluate: vi.fn().mockResolvedValueOnce({ ok: true, agents: [oddAgent] }),
+        });
+        const oddResult = await cmd.func(oddPage, { raw: true });
+        expect(oddResult).toEqual({ agents: [oddAgent] });
+
+        const emptyPage = createGrokPage({
+            fetchJson: vi.fn().mockResolvedValueOnce({ session: { userId: 'u-1' } }),
+            evaluate: vi.fn().mockResolvedValueOnce({ ok: true, agents: [] }),
+        });
+        await expect(cmd.func(emptyPage, { raw: true })).rejects.toBeInstanceOf(EmptyResultError);
+    });
+
+    it('bot-transcript raw returns untouched relay payload including wire pages', async () => {
+        const cmd = getCommand('bot-transcript');
+        const rawTail = { id: 'e2', kind: 'send-message', content: 'raw tail', customField: { x: 1 } };
+        const rawArchiveEntry = {
+            seq: '1',
+            updatedSeq: '3',
+            entry: { id: 'e1', kind: 'message', content: 'raw', customField: { x: 1 } },
+        };
+        const rawArchivePages = [[rawArchiveEntry]];
+        const rawWireEntry = {
+            seq: '1',
+            updatedSeq: '3',
+            entryId: 'wire-e1',
+            body: 'YmFzZTY0',
+            wireEntryExtra: true,
+        };
+        const rawWirePages = [
+            { entries: [rawWireEntry], nextCursor: '0:1', pageExtra: { x: 1 } },
+            { entries: [], terminalExtra: true },
+        ];
+        const page = createGrokPage({
+            fetchJson: vi.fn().mockResolvedValueOnce({ session: { userId: 'u-1' } }),
+            evaluate: vi.fn().mockResolvedValueOnce({
+                ok: true,
+                tail: [rawTail],
+                archivePages: rawArchivePages,
+                archiveWirePages: rawWirePages,
+            }),
+        });
+        const result = await cmd.func(page, { id: BOT, raw: true });
+        expect(result).toEqual({
+            agentId: BOT,
+            tail: [rawTail],
+            archivePages: rawArchivePages,
+            archiveWirePages: rawWirePages,
+        });
+        expect(result.tail[0]).toBe(rawTail);
+        expect(result.archivePages[0][0].entry).toBe(rawArchiveEntry.entry);
+        expect(result.archiveWirePages[0]).toBe(rawWirePages[0]);
+        expect(result.archiveWirePages[0].entries[0]).toBe(rawWireEntry);
+        expect(result.archiveWirePages[0]).toMatchObject({
+            nextCursor: '0:1',
+            pageExtra: { x: 1 },
+        });
+        expect(result.archiveWirePages[1]).toEqual({ entries: [], terminalExtra: true });
+        for (const key of ['role', 'text', 'request_id', 'extras', 'index']) {
+            expect(result.tail[0]).not.toHaveProperty(key);
+        }
+
+        const dupTail = { id: 'dup', kind: 'message', content: 'tail', entryVersion: 1 };
+        const dupArchive = { seq: '1', updatedSeq: '1', entry: { id: 'dup', kind: 'message', content: 'archive' } };
+        const dupWirePage = { entries: [], dupPage: true };
+        const dupPage = createGrokPage({
+            fetchJson: vi.fn().mockResolvedValueOnce({ session: { userId: 'u-1' } }),
+            evaluate: vi.fn().mockResolvedValueOnce({
+                ok: true,
+                tail: [dupTail],
+                archivePages: [[dupArchive]],
+                archiveWirePages: [dupWirePage],
+            }),
+        });
+        const dupResult = await cmd.func(dupPage, { id: BOT, raw: true });
+        expect(dupResult).toEqual({
+            agentId: BOT,
+            tail: [dupTail],
+            archivePages: [[dupArchive]],
+            archiveWirePages: [dupWirePage],
+        });
+
+        const emptyPage = createGrokPage({
+            fetchJson: vi.fn().mockResolvedValueOnce({ session: { userId: 'u-1' } }),
+            evaluate: vi.fn().mockResolvedValueOnce({
+                ok: true,
+                tail: [],
+                archivePages: [],
+                archiveWirePages: [{ entries: [] }],
+            }),
+        });
+        await expect(cmd.func(emptyPage, { id: BOT, raw: true })).rejects.toBeInstanceOf(EmptyResultError);
+
+        for (const malformed of [
+            { ok: true, tail: {}, archivePages: [], archiveWirePages: [] },
+            { ok: true, tail: [], archivePages: {}, archiveWirePages: [] },
+            { ok: true, tail: [], archivePages: [{}], archiveWirePages: [] },
+            { ok: true, tail: [], archivePages: [], archiveWirePages: undefined },
+            { ok: true, tail: [], archivePages: [], archiveWirePages: {} },
+            { ok: true, tail: [], archivePages: [], archiveWirePages: [null] },
+            { ok: true, tail: [], archivePages: [], archiveWirePages: ['not-object'] },
+            { ok: true, tail: [], archivePages: [], archiveWirePages: [[]] },
+        ]) {
+            const badPage = createGrokPage({
+                fetchJson: vi.fn().mockResolvedValueOnce({ session: { userId: 'u-1' } }),
+                evaluate: vi.fn().mockResolvedValueOnce(malformed),
+            });
+            await expect(cmd.func(badPage, { id: BOT, raw: true })).rejects.toBeInstanceOf(CommandExecutionError);
+        }
+    });
+
+    it('documents raw mode for all four API-backed Grok commands', () => {
+        const docs = readFileSync(new URL('../../docs/adapters/browser/grok.md', import.meta.url), 'utf8');
+        for (const example of [
+            'opencli grok conversations --raw true -f json',
+            'opencli grok transcript 7c4197f2-10a1-4ebb-a84a-fea89f4f1d06 --raw true -f json',
+            'opencli grok bots --raw true -f json',
+            'opencli grok bot-transcript 0e3b9a52-6d4f-4c1e-8a27-93f5b1c0d6e4 --raw true -f json',
+        ]) {
+            expect(docs).toContain(example);
+        }
+        for (const shape of [
+            '{pages}',
+            '{conversationId, responseTree, responseBatches}',
+            '{agents}',
+            '{agentId, tail, archivePages, archiveWirePages}',
+        ]) {
+            expect(docs).toContain(shape);
+        }
+        for (const field of ['responseTree', 'responseBatches', 'archiveWirePages', 'entryId', 'nextCursor', 'body']) {
+            expect(docs).toContain(field);
+        }
+        expect(docs).not.toContain('{conversations, pages}');
+        expect(docs).not.toContain('{conversationId, nodes, responses}');
+        expect(docs).not.toContain('wire-level base64 envelopes and `nextCursor` are not exposed');
+        expect(docs).toMatch(/preserve the raw payload verbatim/i);
+        expect(docs).toMatch(/-f plain` \/ `-f yaml` print all keys/i);
+        expect(docs).toMatch(/-f table` \/ `-f md` \/ `-f csv` are not intended for raw payloads/i);
+        expect(docs).toMatch(/never slices raw pages/i);
+        expect(docs).toMatch(/item-level.*validation is skipped/i);
+        expect(docs).toMatch(/untruncated/i);
+        expect(docs).toMatch(/empty-result errors still apply/i);
+        expect(docs).toMatch(/columns-cover-all-keys convention/i);
     });
 
     it('bot-transcript returns snake_case rows matching declared columns and rejects empty transcripts', async () => {

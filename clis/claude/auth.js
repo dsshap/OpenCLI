@@ -16,7 +16,7 @@ async function isOnClaudeOrigin(page) {
   }
 }
 
-async function verifyClaudeIdentity(page) {
+export async function verifyClaudeIdentity(page) {
   // Fast path: an already-open https://claude.ai tab answers the probe
   // without reloading an active chat. Anything else keeps navigate+wait.
   if (!await isOnClaudeOrigin(page)) {

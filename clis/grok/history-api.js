@@ -127,9 +127,14 @@ export async function requireGrokUserId(page) {
 
 // --- Chats -----------------------------------------------------------------
 
-export async function listConversations(page, { limit = 0 } = {}) {
+// Collects untouched raw conversation items and raw page bodies. Raw mode never
+// slices the final fetched page: with limit > 0 fetching stops once at least
+// that many items are collected while preserving every fetched item/page;
+// limit 0 fetches every page. No normalization or mutation is applied.
+async function collectConversationPages(page, { limit = 0 } = {}) {
     const maxItems = normalizeLimit(limit);
     const conversations = [];
+    const pages = [];
     const seenTokens = new Set();
     let token = '';
     for (let pageIndex = 0; pageIndex < MAX_CONVERSATION_PAGES; pageIndex += 1) {
@@ -139,18 +144,35 @@ export async function listConversations(page, { limit = 0 } = {}) {
         if (!isPlainObject(body) || !Array.isArray(body.conversations)) {
             throw malformed('Grok conversation list', 'Expected a conversations array.');
         }
+        pages.push(body);
         conversations.push(...body.conversations);
         if (maxItems > 0 && conversations.length >= maxItems) {
-            return conversations.slice(0, maxItems);
+            return { conversations, pages };
         }
         token = nonEmptyString(body.nextPageToken) ?? '';
-        if (!token) return conversations;
+        if (!token) return { conversations, pages };
         if (seenTokens.has(token)) {
             throw new CommandExecutionError('Grok conversation list repeated a page token', 'The list cannot be enumerated completely; retry later.');
         }
         seenTokens.add(token);
     }
     throw new CommandExecutionError(`Grok conversation list exceeded ${MAX_CONVERSATION_PAGES} pages`, 'The list cannot be enumerated completely.');
+}
+
+// Raw shape: { pages } where each page is an untouched parsed response body in
+// fetch order (raw items stay inside each page's conversations array). Raw mode
+// never slices pages: with limit > 0 fetching stops once at least that many
+// items are collected across fetched pages, preserving full page bodies; limit
+// 0 fetches every page.
+export async function listConversationsRaw(page, { limit = 0 } = {}) {
+    const { pages } = await collectConversationPages(page, { limit });
+    return { pages };
+}
+
+export async function listConversations(page, { limit = 0 } = {}) {
+    const maxItems = normalizeLimit(limit);
+    const { conversations } = await collectConversationPages(page, { limit: maxItems });
+    return maxItems > 0 ? conversations.slice(0, maxItems) : conversations;
 }
 
 export function normalizeConversationRow(conversation, index) {
@@ -173,7 +195,7 @@ export function normalizeConversationRow(conversation, index) {
     };
 }
 
-export async function loadConversation(page, conversationId) {
+async function fetchConversationPayloads(page, conversationId) {
     const base = `/rest/app-chat/conversations/${conversationId}`;
     const notFound = () => new EmptyResultError('grok transcript', `Conversation ${conversationId} was not found for the signed-in account.`);
     const tree = await grokFetchJson(page, `${base}/response-node`, {}, { label: 'Grok response tree', onNotFound: notFound });
@@ -185,26 +207,45 @@ export async function loadConversation(page, conversationId) {
         if (!id) throw malformed('Grok response tree', `Node ${i + 1} has no responseId.`);
         return id;
     });
-    const responses = new Map();
+    const batches = [];
+    const responsesById = new Map();
     for (let start = 0; start < ids.length; start += RESPONSE_BATCH_SIZE) {
-        const batch = ids.slice(start, start + RESPONSE_BATCH_SIZE);
-        const body = await grokFetchJson(page, `${base}/load-responses`, { method: 'POST', body: { responseIds: batch } }, { label: 'Grok response bodies', onNotFound: notFound });
+        const requestIds = ids.slice(start, start + RESPONSE_BATCH_SIZE);
+        const body = await grokFetchJson(page, `${base}/load-responses`, { method: 'POST', body: { responseIds: requestIds } }, { label: 'Grok response bodies', onNotFound: notFound });
         if (!isPlainObject(body) || !Array.isArray(body.responses)) {
             throw malformed('Grok response bodies', 'Expected a responses array.');
         }
+        batches.push({ requestIds, body });
         for (const response of body.responses) {
             const id = nonEmptyString(response?.responseId);
-            if (id) responses.set(id, response);
+            if (id) responsesById.set(id, response);
         }
     }
-    const missing = ids.filter((id) => !responses.has(id));
+    const missing = ids.filter((id) => !responsesById.has(id));
     if (missing.length) {
         throw new CommandExecutionError(
             `Grok returned ${ids.length - missing.length} of ${ids.length} responses for conversation ${conversationId}`,
             'Retry; a transcript with missing turns is not returned partially.',
         );
     }
-    return { nodes: tree.responseNodes, responses: ids.map((id) => responses.get(id)) };
+    return { tree, ids, batches, responsesById };
+}
+
+// Raw shape: responseTree is the untouched /response-node body (including
+// responseNodes and top-level extras); responseBatches preserves raw
+// /load-responses bodies in fetch/request chunk order. Provider response order
+// inside each batch envelope is never re-sorted or mapped by node IDs.
+export async function loadConversationRaw(page, conversationId) {
+    const { tree, batches } = await fetchConversationPayloads(page, conversationId);
+    return {
+        responseTree: tree,
+        responseBatches: batches.map((batch) => batch.body),
+    };
+}
+
+export async function loadConversation(page, conversationId) {
+    const { tree, ids, responsesById } = await fetchConversationPayloads(page, conversationId);
+    return { nodes: tree.responseNodes, responses: ids.map((id) => responsesById.get(id)) };
 }
 
 function normalizeToolCall(card) {
@@ -327,6 +368,7 @@ export function runBotRelayInPage(userId, task) {
             });
             if (!tail || !Array.isArray(tail.entries)) return { ok: false, code: 'SHAPE', detail: 'transcript tail has no entries array' };
             const archivePages = [];
+            const archiveWirePages = [];
             const seenCursors = new Set();
             let cursor = task.topCursor;
             while (cursor !== undefined && cursor !== null && cursor !== '') {
@@ -336,6 +378,7 @@ export function runBotRelayInPage(userId, task) {
                 seenCursors.add(key);
                 const pageResult = await request('bot.transcript.offbox', { agentId: task.agentId, cursor: key });
                 if (!pageResult || !Array.isArray(pageResult.entries)) return { ok: false, code: 'SHAPE', detail: 'archive page has no entries array' };
+                archiveWirePages.push(pageResult);
                 if (pageResult.entries.length === 0) break;
                 const decoded = [];
                 for (const item of pageResult.entries) {
@@ -348,7 +391,7 @@ export function runBotRelayInPage(userId, task) {
                 archivePages.push(decoded);
                 cursor = pageResult.nextCursor;
             }
-            return { ok: true, tail: tail.entries, archivePages };
+            return { ok: true, tail: tail.entries, archivePages, archiveWirePages };
         };
         try {
             socket = new WebSocket(`wss://grok.com/ws/bot/?uid=${encodeURIComponent(userId)}`);
@@ -416,6 +459,10 @@ export async function runBotRelay(page, userId, task, label) {
     const result = await page.evaluate(runBotRelayInPage, userId, { requestTimeoutMs: BOT_REQUEST_TIMEOUT_MS, maxPages: MAX_BOT_PAGES, tailSize: BOT_TAIL_SIZE, topCursor: BOT_ARCHIVE_TOP_CURSOR, ...task });
     if (!isPlainObject(result)) throw malformed(label, 'Expected an object from the Grok page.');
     if (result.ok !== true) throw relayError(result, label);
+    // Raw transcript consumers receive untouched tail entries, decoded archive
+    // pages ([{seq, updatedSeq, entry}], non-empty pages only), and raw wire page
+    // results in fetch order including the terminal empty page (preserving
+    // entryId/base64 body/nextCursor/page extras).
     return result;
 }
 

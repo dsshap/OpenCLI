@@ -50,6 +50,12 @@ opencli grok export-all --manifestPath grok-history.json --limit 25 -f json > gr
 opencli grok conversations -f json
 opencli grok transcript 7c4197f2-10a1-4ebb-a84a-fea89f4f1d06 -f json
 
+# Raw provider-native payloads (JSON/JSONL recommended)
+opencli grok conversations --raw true -f json
+opencli grok transcript 7c4197f2-10a1-4ebb-a84a-fea89f4f1d06 --raw true -f json
+opencli grok bots --raw true -f json
+opencli grok bot-transcript 0e3b9a52-6d4f-4c1e-8a27-93f5b1c0d6e4 --raw true -f json
+
 # Bots: list them, then read one bot's whole transcript
 opencli grok bots
 opencli grok bot-transcript https://grok.com/bot/0e3b9a52-6d4f-4c1e-8a27-93f5b1c0d6e4 -f json
@@ -132,6 +138,7 @@ opencli grok delete 7c4197f2-10a1-4ebb-a84a-fea89f4f1d06 --yes true
 | Option | Description |
 |--------|-------------|
 | `--limit` | Max conversations, in the order grok.com lists them (most recently updated first); `0` lists all (default: `0`) |
+| `--raw` | Return untouched provider list pages in `data` as `{pages}`: raw `/rest/app-chat/conversations` response bodies in fetch order (raw conversation items stay inside each page's `conversations` array in provider order; no flattened duplicate). `--limit N` bounds page fetching but never slices raw pages (all fetched raw page bodies are preserved); `--limit 0` fetches all pages. Raw page payloads are untruncated and may be large. `-f json` / `-f jsonl` preserve the raw payload verbatim; `-f plain` / `-f yaml` print all keys; `-f table` / `-f md` / `-f csv` are not intended for raw payloads (wrapper keys render as JSON cells or overlapping columns project) (default: `false`) |
 
 ### `transcript`
 
@@ -139,6 +146,13 @@ opencli grok delete 7c4197f2-10a1-4ebb-a84a-fea89f4f1d06 --yes true
 |--------|-------------|
 | `id` | Conversation ID (UUID) or full `https://grok.com/c/<id>` URL (required positional) |
 | `--timeout` | Max seconds for the whole read (default: `120`) |
+| `--raw` | Return untouched endpoint payloads in `data` as `{conversationId, responseTree, responseBatches}`: `responseTree` is the raw `/response-node` body including `responseNodes` and top-level extras; `responseBatches` are raw `/load-responses` bodies in fetch order (consecutive batches of 10 node `responseId`s; response order inside each envelope is provider order and is never re-sorted; batch envelopes/extras are preserved). No normalization or reordering; structural/completeness checks (missing responses, empty conversation errors) still apply, while item-level normalization/validation is skipped. Raw batches are untruncated and may be large. `-f json` / `-f jsonl` preserve the raw payload verbatim; `-f plain` / `-f yaml` print all keys; `-f table` / `-f md` / `-f csv` are not intended for raw payloads (default: `false`) |
+
+### `bots`
+
+| Option | Description |
+|--------|-------------|
+| `--raw` | Return untouched provider agent list in `data` as `{agents}`: the raw `listAgents` array with `createdAt`/`updatedAt`/`isGroup`/unknown fields preserved. Structural array and non-empty checks are kept, while item-level `normalizeBotRow` validation is skipped. `-f json` / `-f jsonl` preserve the raw payload verbatim; `-f plain` / `-f yaml` print all keys; `-f table` / `-f md` / `-f csv` are not intended for raw payloads (default: `false`) |
 
 ### `bot-transcript`
 
@@ -146,6 +160,7 @@ opencli grok delete 7c4197f2-10a1-4ebb-a84a-fea89f4f1d06 --yes true
 |--------|-------------|
 | `id` | Bot ID (UUID) or full `https://grok.com/bot/<id>` URL (required positional) |
 | `--timeout` | Max seconds for the whole read (default: `300`) |
+| `--raw` | Return untouched relay payload in `data` as `{agentId, tail, archivePages, archiveWirePages}`: `tail` is raw tail entries; `archivePages` are decoded pages `{seq, updatedSeq, entry}` with untouched decoded entry objects; `archiveWirePages` are raw `bot.transcript.offbox` JSON-RPC page results in fetch order including the terminal empty page, preserving `seq`, `updatedSeq`, `entryId`, base64 `body`, `nextCursor`, and unknown entry/page metadata. No merge, dedupe, or normalization; `mergeBotEntries` item-level validation is skipped. Both wire base64 bodies and decoded entries are included, so raw payloads are larger and untruncated. `-f json` / `-f jsonl` preserve the raw payload verbatim; `-f plain` / `-f yaml` print all keys; `-f table` / `-f md` / `-f csv` are not intended for raw payloads (default: `false`) |
 
 ### `pin` / `unpin` / `delete`
 
@@ -189,8 +204,9 @@ opencli grok delete 7c4197f2-10a1-4ebb-a84a-fea89f4f1d06 --yes true
 - `history` reads the visible sidebar — if Grok lazy-loads older conversations, scroll the sidebar in your browser before re-running, or use `detail <id>` directly.
 - `export` opens the full history dialog and scrolls it to collect real `https://grok.com/c/<id>` conversation URLs. Malformed history rows are treated as selector drift, not silently dropped.
 - `export-all` visits each conversation URL and records per-conversation `status`. A page with no visible transcript produces an `empty` row with an `error` message; malformed transcript rows produce a `failed` row; malformed history or manifest identity fails before export.
-- `conversations` and `transcript` read the JSON endpoints the Grok web app itself uses (`/rest/app-chat/`), so text is the original markdown and IDs are Grok's own. `transcript` returns every turn in the conversation tree: an edited prompt appears as a sibling turn with the same `parent_id`, and Grok does not mark which branch is active. Each `steps` item keeps the step `tags` and `text`, the tool calls (`tool_calls[].id/name/input`) and their results (`tool_results[].tool_call_id/kind/content`); other non-empty step fields are kept under `extras`. A transcript is never returned with turns missing.
-- Bots have no REST endpoint. `bots` and `bot-transcript` open their own connection to the bot relay the page uses (`wss://grok.com/ws/bot/`, JSON-RPC 2.0), make only read calls, and close it. `bot-transcript` reads the archive whole and merges the newest entries from the live tail; for an entry present in both, the higher `entry_version` wins and the archive wins a tie. `text` is the user message, the bot's text reply, a widget prompt, or an approval summary; the remaining entry fields (the user's widget answer in `respondedValue`, reactions, attachment metadata, event details) are kept under `extras`. A bot transcript holds only what the bot sent, not its internal tool use.
+- `conversations` and `transcript` read the JSON endpoints the Grok web app itself uses (`/rest/app-chat/`), so text is the original markdown and IDs are Grok's own. `transcript` returns every turn in the conversation tree: an edited prompt appears as a sibling turn with the same `parent_id`, and Grok does not mark which branch is active. Each `steps` item keeps the step `tags` and `text`, the tool calls (`tool_calls[].id/name/input`) and their results (`tool_results[].tool_call_id/kind/content`); other non-empty step fields are kept under `extras`. A transcript is never returned with turns missing. Raw transcript mode returns raw endpoint bodies/batches in provider order without normalization or reordering.
+- Bots have no REST endpoint. `bots` and `bot-transcript` open their own connection to the bot relay the page uses (`wss://grok.com/ws/bot/`, JSON-RPC 2.0), make only read calls, and close it. `bot-transcript` reads the archive whole and merges the newest entries from the live tail; for an entry present in both, the higher `entry_version` wins and the archive wins a tie. `text` is the user message, the bot's text reply, a widget prompt, or an approval summary; the remaining entry fields (the user's widget answer in `respondedValue`, reactions, attachment metadata, event details) are kept under `extras`. A bot transcript holds only what the bot sent, not its internal tool use. Raw bot-transcript mode preserves both decoded archive entries and raw wire pages without merge/dedupe/normalization.
+- Raw mode for the four API-backed commands returns untouched provider surfaces/wrappers: `{pages}` (`conversations`, raw page bodies in fetch order; raw items stay in each page's `conversations` array), `{conversationId, responseTree, responseBatches}` (`transcript`), `{agents}` (`bots`), and `{agentId, tail, archivePages, archiveWirePages}` (`bot-transcript`). Raw output applies no normalization, merge, dedupe, or limit slicing; structural/envelope/completeness checks, typed errors, and empty-result errors still apply, while item-level normalization/validation is skipped. `bot-transcript` `archivePages` contain decoded entries `{seq, updatedSeq, entry}` for non-empty pages, and `archiveWirePages` contain raw `bot.transcript.offbox` page results in fetch order including the terminal empty page (preserving `entryId`, base64 `body`, `nextCursor`, and unknown metadata). Raw payloads are untruncated and larger (especially bot-transcript which includes both wire bodies and decoded entries). Raw mode is an intentional exemption from the columns-cover-all-keys convention (same convention as Claude raw transcript): `-f json` / `-f jsonl` preserve the raw payload verbatim, `-f plain` / `-f yaml` print all keys unstructured, and `-f table` / `-f md` / `-f csv` are not intended for raw payloads (wrapper keys render as JSON cells or overlapping declared columns project/omit raw keys).
 - `pin`, `unpin`, and `delete` operate on conversations visible in the sidebar. `pin` / `unpin` verify the post-action context-menu state; `delete --yes` verifies the sidebar entry disappears before returning success.
 - `status` returns `Model` / `SessionId` as `null` when they cannot be detected (e.g. page still loading) rather than a string sentinel — branch on `null` in agent code.
 - DOM or product changes on Grok can break composer detection — `opencli grok status` is the quickest sanity check.

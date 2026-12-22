@@ -1,0 +1,14 @@
+{
+  "uuid": "c0000000-0000-4000-8000-000000000012",
+  "name": "Synthetic empty conversation",
+  "created_at": "2025-02-02T08:00:00Z",
+  "updated_at": "2025-02-02T09:00:00Z",
+  "model": "claude-sonnet-4-5",
+  "is_starred": false,
+  "is_temporary": false,
+  "project": null,
+  "settings": {},
+  "summary": "Synthetic empty conversation summary.",
+  "platform": "web",
+  "chat_messages": []
+}
